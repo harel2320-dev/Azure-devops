@@ -22,6 +22,7 @@ variables:
   patch: $[counter(format('{0}.{1}', variables['major'], variables['minor']), 0)]
   counterVersion: $(major).$(minor).$(patch)
   isDevops: $[startsWith(variables['Build.SourceBranch'], 'refs/heads/devops/')]
+  isTag: $[startsWith(variables['Build.SourceBranch'], 'refs/tags/')]
   # Sonar only on main and pull requests (the free plan refuses other branches)
   runSonar: $[or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.Reason'], 'PullRequest'))]
 
@@ -120,17 +121,23 @@ steps:
 
   - task: NuGetAuthenticate@1
     displayName: Authenticate to Azure Artifacts (devops/*)
-    condition: and(succeeded(), eq(variables.isDevops, 'True'))
+    condition: and(succeeded(), or(eq(variables.isDevops, 'True'), eq(variables.isTag, 'True')))
 
-  # The library is what gets packaged as NuGet, not the API
+  # Tag build: release version. devops/* build: pre-release (-dev)
   - bash: |
+      set -euo pipefail
+      PKG_VERSION="$VERSION"
+      if [ "$IS_DEVOPS" = "True" ]; then PKG_VERSION="$VERSION-dev"; fi
       dotnet pack src/InfiniStatus.Core/InfiniStatus.Core.csproj -c Release --no-build \
-        -p:PackageVersion=$(version) -o $(Build.ArtifactStagingDirectory)/nupkg
-      dotnet nuget push "$(Build.ArtifactStagingDirectory)/nupkg/*.nupkg" \
+        -p:PackageVersion="$PKG_VERSION" -o "$BUILD_ARTIFACTSTAGINGDIRECTORY/nupkg"
+      dotnet nuget push "$BUILD_ARTIFACTSTAGINGDIRECTORY/nupkg/*.nupkg" \
         --source "https://pkgs.dev.azure.com/hareloosh007/Harel/_packaging/hello-feed/nuget/v3/index.json" \
         --api-key az
-    displayName: Pack and push Core NuGet (devops/*)
-    condition: and(succeeded(), eq(variables.isDevops, 'True'))
+    displayName: Pack and push Core NuGet (tag = release, devops/* = -dev)
+    condition: and(succeeded(), or(eq(variables.isDevops, 'True'), eq(variables.isTag, 'True')))
+    env:
+      VERSION: $(version)
+      IS_DEVOPS: $(isDevops)
 
   # The single upload of the app folder: InfiniStatus or <branch>_<version>
   - task: PublishPipelineArtifact@1
