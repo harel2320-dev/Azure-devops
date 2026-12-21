@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/InfiniStatus.Api/InfiniStatus.Api.csproj" />
+    <Project Path="src/InfiniStatus.Core/InfiniStatus.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/InfiniStatus.Tests/InfiniStatus.Tests.csproj" />
+  </Folder>
+</Solution>

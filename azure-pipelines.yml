@@ -1,8 +1,14 @@
-trigger:
+﻿trigger:
   branches:
     include:
     - main
     - devops/*
+
+# Explicit, so the PR build (where Sonar runs) is never accidental
+pr:
+  branches:
+    include:
+    - main
 
 pool:
   vmImage: ubuntu-latest
@@ -13,6 +19,8 @@ variables:
   patch: $[counter(format('{0}.{1}', variables['major'], variables['minor']), 0)]
   version: $(major).$(minor).$(patch)
   isDevops: $[startsWith(variables['Build.SourceBranch'], 'refs/heads/devops/')]
+  # Sonar only on main and pull requests (the free plan refuses other branches)
+  runSonar: $[or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.Reason'], 'PullRequest'))]
 
 steps:
   - checkout: self
@@ -25,9 +33,9 @@ steps:
   - script: echo "Version = $(version)"
     displayName: Print version
 
-  # Artifact name: HelloWorld, or <branch>_<version> + build tag on devops/*
+  # Artifact name: InfiniStatus, or <branch>_<version> + build tag on devops/*
   - bash: |
-      NAME=HelloWorld
+      NAME=InfiniStatus
       if [ "$(isDevops)" = "True" ]; then
         BRANCH="${BUILD_SOURCEBRANCH#refs/heads/}"
         NAME="${BRANCH//\//-}_$(version)"
@@ -38,8 +46,8 @@ steps:
     displayName: Artifact name and tag
 
   - task: SonarCloudPrepare@4.4.0
-    displayName: Sonar prepare (devops/*)
-    condition: and(succeeded(), eq(variables.isDevops, 'True'))
+    displayName: Sonar prepare (main + PR)
+    condition: and(succeeded(), eq(variables.runSonar, 'True'))
     inputs:
       SonarCloud: 'sonarcloud-conn'
       organization: 'harel2320-dev'
@@ -53,20 +61,20 @@ steps:
         sonar.qualitygate.wait=true
         sonar.qualitygate.timeout=300
 
-  - script: dotnet build src/HelloWorld/HelloWorld.csproj -c Release -p:Version=$(version)
+  - script: dotnet build InfiniStatus.slnx -c Release -p:Version=$(version)
     displayName: Build
 
-  # All branches. -p:Version keeps HelloWorld.dll at the pipeline version.
+  # All branches.
   - script: >
-      dotnet test tests/HelloWorld.Tests -c Release -p:Version=$(version)
+      dotnet test InfiniStatus.slnx -c Release -p:Version=$(version)
       --collect:"XPlat Code Coverage"
       --results-directory $(Build.SourcesDirectory)/TestResults
       -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
     displayName: Test with coverage
 
-  # All branches. `dotnet list package` always exits 0, so fail on its report text.
+  # All branches, all three projects. `dotnet list package` always exits 0, so fail on its report text.
   - bash: |
-      dotnet list tests/HelloWorld.Tests package --vulnerable --include-transitive | tee vulnerable.txt
+      dotnet list InfiniStatus.slnx package --vulnerable --include-transitive | tee vulnerable.txt
       if grep -q 'has the following vulnerable packages' vulnerable.txt; then
         echo "##vso[task.logissue type=error]Vulnerable NuGet packages found"
         exit 1
@@ -74,34 +82,35 @@ steps:
     displayName: Check vulnerable dependencies
 
   - task: SonarCloudAnalyze@4.4.0
-    displayName: Sonar analyze (devops/*)
-    condition: and(succeeded(), eq(variables.isDevops, 'True'))
+    displayName: Sonar analyze (main + PR)
+    condition: and(succeeded(), eq(variables.runSonar, 'True'))
     inputs:
       jdkversion: 'JAVA_HOME_21_X64'
 
   - task: SonarCloudPublish@4.4.0
-    displayName: Sonar quality gate (devops/*)
-    condition: and(succeeded(), eq(variables.isDevops, 'True'))
+    displayName: Sonar quality gate (main + PR)
+    condition: and(succeeded(), eq(variables.runSonar, 'True'))
     inputs:
       pollingTimeoutSec: '300'
 
-  - script: dotnet publish src/HelloWorld/HelloWorld.csproj -c Release --no-build -o $(Build.ArtifactStagingDirectory)/app
-    displayName: Publish to staging folder
+  - script: dotnet publish src/InfiniStatus.Api/InfiniStatus.Api.csproj -c Release --no-build -o $(Build.ArtifactStagingDirectory)/app
+    displayName: Publish API to staging folder
 
   - task: NuGetAuthenticate@1
     displayName: Authenticate to Azure Artifacts (devops/*)
     condition: and(succeeded(), eq(variables.isDevops, 'True'))
 
+  # The library is what gets packaged as NuGet, not the API
   - bash: |
-      dotnet pack src/HelloWorld/HelloWorld.csproj -c Release --no-build \
+      dotnet pack src/InfiniStatus.Core/InfiniStatus.Core.csproj -c Release --no-build \
         -p:PackageVersion=$(version) -o $(Build.ArtifactStagingDirectory)/nupkg
       dotnet nuget push "$(Build.ArtifactStagingDirectory)/nupkg/*.nupkg" \
         --source "https://pkgs.dev.azure.com/hareloosh007/Harel/_packaging/hello-feed/nuget/v3/index.json" \
         --api-key az
-    displayName: Pack and push NuGet (devops/*)
+    displayName: Pack and push Core NuGet (devops/*)
     condition: and(succeeded(), eq(variables.isDevops, 'True'))
 
-  # The single upload of the app folder: HelloWorld or <branch>_<version>
+  # The single upload of the app folder: InfiniStatus or <branch>_<version>
   - task: PublishPipelineArtifact@1
     displayName: Upload artifact
     inputs:
@@ -117,7 +126,7 @@ steps:
       publishDirectory: $(Build.ArtifactStagingDirectory)/app
       feedsToUsePublish: internal
       vstsFeedPublish: Harel/hello-feed
-      vstsFeedPackagePublish: helloworld-app
+      vstsFeedPackagePublish: infinistatus-app
       versionOption: custom
       versionPublish: $(version)
-      packagePublishDescription: HelloWorld app build $(version)
+      packagePublishDescription: InfiniStatus app build $(version)
