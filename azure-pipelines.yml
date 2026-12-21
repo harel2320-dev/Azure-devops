@@ -3,6 +3,9 @@
     include:
     - main
     - devops/*
+  tags:
+    include:
+    - v*
 
 # Explicit, so the PR build (where Sonar runs) is never accidental
 pr:
@@ -17,7 +20,7 @@ variables:
   major: 1
   minor: 0
   patch: $[counter(format('{0}.{1}', variables['major'], variables['minor']), 0)]
-  version: $(major).$(minor).$(patch)
+  counterVersion: $(major).$(minor).$(patch)
   isDevops: $[startsWith(variables['Build.SourceBranch'], 'refs/heads/devops/')]
   # Sonar only on main and pull requests (the free plan refuses other branches)
   runSonar: $[or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.Reason'], 'PullRequest'))]
@@ -30,8 +33,27 @@ steps:
     displayName: Install .NET 10 SDK
     inputs: {packageType: sdk, version: 10.x}
 
-  - script: echo "Version = $(version)"
-    displayName: Print version
+  - bash: |
+      set -euo pipefail
+      if [[ "$SOURCE_BRANCH" == refs/tags/* ]]; then
+        TAG="${SOURCE_BRANCH#refs/tags/}"
+        TAG="${TAG#v}"
+        RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+        if [[ ! "$TAG" =~ $RE ]]; then
+          echo "##vso[task.logissue type=error]Tag is not a valid version"
+          exit 1
+        fi
+        VERSION="$TAG"
+      else
+        VERSION="$COUNTER_VERSION"
+      fi
+      echo "Version = $VERSION"
+      echo "##vso[task.setvariable variable=version]$VERSION"
+      echo "##vso[build.updatebuildnumber]$VERSION"
+    displayName: Resolve version
+    env:
+      SOURCE_BRANCH: $(Build.SourceBranch)
+      COUNTER_VERSION: $(counterVersion)
 
   # Artifact name: InfiniStatus, or <branch>_<version> + build tag on devops/*
   - bash: |
