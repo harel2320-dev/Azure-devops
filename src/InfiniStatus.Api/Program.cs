@@ -8,4 +8,4 @@ var version = Environment.GetEnvironmentVariable("APP_VERSION") ?? "0.0.0-dev";
 app.MapGet("/health", () => Results.Ok(StatusService.Check("InfiniStatus", true)));
 app.MapGet("/version", () => Results.Ok(new { version }));
 
-app.Run();
+await app.RunAsync();
